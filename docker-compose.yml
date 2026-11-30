@@ -15,6 +15,8 @@ services:
       - ./run_monitor_debug.sh:/workspace/run_monitor_debug.sh
     environment:
       - PYTHONPATH=/workspace
+      # Print logs as they happen (docker logs), not in 8 KB blocks.
+      - PYTHONUNBUFFERED=1
       - DISPLAY=:99
       # Non-GUI matplotlib backend: with DISPLAY set, matplotlib would otherwise
       # pick QtAgg, whose closed figures are never freed (no Qt event loop) and
