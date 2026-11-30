@@ -16,6 +16,7 @@ so the rest of the monitor does not change. The outputs stay on this machine.
 """
 import hashlib
 import json
+import os
 import re
 import shutil
 import socket
@@ -66,7 +67,11 @@ class JobFetcher:
         self.timeout = timeout
         self.heartbeat_every = heartbeat_every
         self.lane = "debug" if debug else "prod"
-        self.name = name or f"monitor-{self.lane}@{socket.gethostname()}"
+        # A stable label (WORKER_HOST, e.g. "pdor"): inside Docker the hostname is the
+        # container id, which changes on every rebuild and would leave stale rows on
+        # the dashboard.
+        self.host = os.getenv("WORKER_HOST") or socket.gethostname()
+        self.name = name or f"monitor-{self.lane}@{self.host}"
         self._token = token
         self.session = self._new_session()
         self.state = {"state": "starting", "since": datetime.now().isoformat()}
@@ -182,7 +187,7 @@ class JobFetcher:
 
     def send_heartbeat(self, session: requests.Session | None = None) -> bool:
         info = {
-            "host": socket.gethostname(),
+            "host": self.host,
             "role": "GPU monitor",
             "lane": self.lane,
             "data_root": str(self.data_root),

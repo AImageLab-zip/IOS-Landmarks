@@ -26,6 +26,8 @@ services:
       # write them into application/data. API_TOKEN must then be the website's WORKER_API_TOKEN.
       - FETCH_JOBS=${FETCH_JOBS:-false}
       - AUTOBONDING_API_URL=${AUTOBONDING_API_URL:-https://autobonding.ing.unimore.it}
+      # Shown on the website dashboard as monitor-<lane>@<WORKER_HOST>.
+      - WORKER_HOST=${WORKER_HOST:-pdor}
       # --- application/monitor.py flags, see README.md for details ---
       - CHECK_INTERVAL=${CHECK_INTERVAL:-5}
       - REMESH=${REMESH:-false}
