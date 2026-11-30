@@ -27,6 +27,8 @@ services:
       - .:/workspace
     # Keep the container up and idle; start processes yourself via `exec`.
     command: sleep infinity
+    # Started by hand when needed; don't bring it back after a reboot.
+    restart: "no"
     stdin_open: true
     tty: true
     # Run on a different GPU than production if you don't want to share device 0:

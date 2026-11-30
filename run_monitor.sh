@@ -17,6 +17,9 @@ EXTRA_ARGS=()
 [ "${WORKERS:-}" != "" ]         && EXTRA_ARGS+=(--workers "$WORKERS")
 [ "${LANDMARKS:-}" != "" ]       && EXTRA_ARGS+=(--landmarks $LANDMARKS)
 [ "${PREPROCESSING:-}" != "" ]   && EXTRA_ARGS+=(--preprocessing "$PREPROCESSING")
+# Split deployment: pull new jobs from the website (see application/remote_jobs.py)
+[ "${AUTOBONDING_API_URL:-}" != "" ] && EXTRA_ARGS+=(--api-url "$AUTOBONDING_API_URL")
+[ "${FETCH_JOBS:-false}" = "true" ] && EXTRA_ARGS+=(--fetch-jobs)
 
 # Run the monitor
 rm -f /tmp/.X*-lock /tmp/.X11-unix/X*

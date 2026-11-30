@@ -30,6 +30,13 @@ Usage:
 Every flag exposed by main.py's LandmarksPredictor (--remesh, --cache,
 --landmarks, --workers, --save-ply, --vis-seg, --preprocessing) is also
 available here; see --help.
+
+Split deployment (website on another machine): add --fetch-jobs. Each loop then
+first downloads new jobs' scans from the website's worker API into --data-root
+(application/remote_jobs.py) and the monitor sends a heartbeat to the dashboard.
+--lane debug takes the website's debug jobs instead of production ones.
+Status updates go to --api-url (default $AUTOBONDING_API_URL or
+https://autobonding.ing.unimore.it), authenticated with $API_TOKEN.
 """
 # CRITICAL: Set rendering environment variables BEFORE any imports that use VTK/graphics
 import os
@@ -51,6 +58,11 @@ from application.bond import ALL_LANDMARKS
 from application.cache import TeethCache
 from application.visualizers import plot_jaw
 from application.utils import load_json, save_json
+from application.remote_jobs import JobFetcher
+
+DEFAULT_API_URL = "https://autobonding.ing.unimore.it"
+# Waits (seconds) before retrying a failed status update.
+NOTIFY_RETRY_DELAYS = (2, 5, 15)
 
 # Job status codes — kept in sync with the remote API
 PENDING    = 0
@@ -76,7 +88,11 @@ class ScanMonitor:
         vis_seg: bool = False,
         vis_seg_3d: bool = False,
         preprocessing: str | None = None,
+        api_url: str = DEFAULT_API_URL,
+        fetch_jobs: bool = False,
+        lane: str = "prod",
     ):
+        self.api_url        = api_url.rstrip("/")
         self.data_root      = Path(data_root)
         self.check_interval = check_interval
         self.status_file    = self.data_root / status_file
@@ -118,6 +134,17 @@ class ScanMonitor:
         print(f"   Vis. seg. 3D  : {vis_seg_3d}")
         print(f"   Landmarks     : {landmarks or 'all'}")
         print(f"   Preprocessing : {preprocessing or 'none (identity)'}")
+        print(f"   API           : {self.api_url}")
+
+        # Split deployment: pull new jobs from the website instead of waiting for it
+        # to write them into data_root.
+        self.fetcher = None
+        if fetch_jobs:
+            self.fetcher = JobFetcher(
+                self.api_url, os.getenv("API_TOKEN", ""), self.data_root, debug=(lane == "debug"),
+            )
+            self.fetcher.start_heartbeat()
+            print(f"   Fetch jobs    : yes, {lane} lane, as {self.fetcher.name}")
 
     # ------------------------------------------------------------------
     # Status / API helpers
@@ -130,20 +157,23 @@ class ScanMonitor:
         save_json(self.status_file, status)
 
     def notify_api(self, job_id: str, status: int, message: str = "") -> bool:
-        try:
-            url     = f"https://autobonding.ing.unimore.it/api/update/{job_id}/"
-            headers = {
-                "Authorization": f"Bearer {os.getenv('API_TOKEN')}",
-                "Content-Type":  "application/json",
-            }
-            resp = requests.post(url, json={"status": status, "logs": message},
-                                 headers=headers, timeout=5)
-            resp.raise_for_status()
-            print(f"   ✅ API notified: status={status}")
-            return True
-        except requests.exceptions.RequestException as e:
-            print(f"   ⚠️  API notification failed: {e}")
-            return False
+        url     = f"{self.api_url}/api/update/{job_id}/"
+        headers = {
+            "Authorization": f"Bearer {os.getenv('API_TOKEN')}",
+            "Content-Type":  "application/json",
+        }
+        for attempt, delay in enumerate((0, *NOTIFY_RETRY_DELAYS)):
+            if delay:
+                time.sleep(delay)
+            try:
+                resp = requests.post(url, json={"status": status, "logs": message},
+                                     headers=headers, timeout=15)
+                resp.raise_for_status()
+                print(f"   ✅ API notified: status={status}")
+                return True
+            except requests.exceptions.RequestException as e:
+                print(f"   ⚠️  API notification failed (attempt {attempt + 1}): {e}")
+        return False
 
     # ------------------------------------------------------------------
     # Discovery
@@ -348,6 +378,10 @@ class ScanMonitor:
         status = {}
         try:
             while True:
+                # Split deployment: bring new jobs' scans into data_root first.
+                if self.fetcher:
+                    self.fetcher.fetch_new()
+
                 # Re-read status each iteration (picks up manual edits)
                 status = self.load_status()
 
@@ -357,8 +391,13 @@ class ScanMonitor:
                         continue
 
                     print(f"  ▶ {patient_dir.name}: new work found")
+                    if self.fetcher:
+                        self.fetcher.set_state("processing", patient_dir.name)
                     self.notify_api(patient_dir.name, PROCESSING, "Processing")
                     self.process_patient(patient_dir, status)
+
+                if self.fetcher:
+                    self.fetcher.set_state("idle")
 
                 time.sleep(self.check_interval)
 
@@ -382,6 +421,15 @@ def main():
     parser.add_argument("--check-interval", type=int, default=10, help="Seconds between scans (default: 10)")
     parser.add_argument("--status-file",    default="processing_status.json", help="Status filename")
     parser.add_argument("--debug",          action="store_true", help="Wait for debugger on port 5681")
+    # ================== Split deployment (website on another machine) ==
+    parser.add_argument("--api-url",        default=os.getenv("AUTOBONDING_API_URL") or DEFAULT_API_URL,
+                         help="AutoBonding website for status updates and job fetching "
+                              f"(default: $AUTOBONDING_API_URL or {DEFAULT_API_URL})")
+    parser.add_argument("--fetch-jobs",     action="store_true",
+                         help="Download new jobs' scans from the website's worker API into --data-root "
+                              "and send heartbeats (needs $API_TOKEN = the website's WORKER_API_TOKEN)")
+    parser.add_argument("--lane",           choices=["prod", "debug"], default="prod",
+                         help="With --fetch-jobs: take production or debug jobs (default: prod)")
     # ================== Same optionals as main.py / infer.py ==========
     parser.add_argument("--remesh",         action="store_true", help="Enables remeshing of scans")
     parser.add_argument("--preprocessing",  required=False, default=None,
@@ -425,6 +473,9 @@ def main():
         vis_seg=args.vis_seg,
         vis_seg_3d=args.vis_seg_3d,
         preprocessing=args.preprocessing,
+        api_url=args.api_url,
+        fetch_jobs=args.fetch_jobs,
+        lane=args.lane,
     )
     monitor.run()
 

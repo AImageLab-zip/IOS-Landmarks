@@ -21,6 +21,11 @@ services:
       # leak ~400 MB per patient.
       - MPLBACKEND=Agg
       - API_TOKEN=${API_TOKEN}
+      # --- split deployment (website on services-host): see application/remote_jobs.py ---
+      # FETCH_JOBS=true: download new jobs from the website instead of waiting for it to
+      # write them into application/data. API_TOKEN must then be the website's WORKER_API_TOKEN.
+      - FETCH_JOBS=${FETCH_JOBS:-false}
+      - AUTOBONDING_API_URL=${AUTOBONDING_API_URL:-https://autobonding.ing.unimore.it}
       # --- application/monitor.py flags, see README.md for details ---
       - CHECK_INTERVAL=${CHECK_INTERVAL:-5}
       - REMESH=${REMESH:-false}
@@ -31,3 +36,5 @@ services:
       - LANDMARKS=${LANDMARKS:-}
       - PREPROCESSING=${PREPROCESSING:-/workspace/preprocessing/production_preprocessing.yaml}
     command: bash /workspace/run_monitor.sh
+    # Come back by itself after a crash or a reboot of the machine.
+    restart: unless-stopped

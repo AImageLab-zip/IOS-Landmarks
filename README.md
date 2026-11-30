@@ -208,7 +208,9 @@ tuned without rebuilding:
 
 | Env var           | Monitor flag       | Default | Notes |
 |--------------------|--------------------|---------|-------|
-| `API_TOKEN`        | —                   | —       | Bearer token for the status-notification API. |
+| `API_TOKEN`        | —                   | —       | Bearer token for the website API (status updates; with `FETCH_JOBS`, the website's `WORKER_API_TOKEN`). |
+| `AUTOBONDING_API_URL` | `--api-url`      | `https://autobonding.ing.unimore.it` | Website receiving status updates (and serving jobs with `FETCH_JOBS`). |
+| `FETCH_JOBS`        | `--fetch-jobs`      | `false` | Split deployment: download new jobs' scans from the website (see below) instead of waiting for it to write them into `application/data`. |
 | `CHECK_INTERVAL`    | `--check-interval`  | `5`     | Seconds between folder polls. |
 | `REMESH`            | `--remesh`          | `false` | Also save a remeshed version of each scan + its per-tooth split. |
 | `CACHE`             | `--cache`           | `false` | Keep tooth meshes in memory instead of writing `output_seg/teeth/*`. Faster, but skips those on-disk files — leave `false` to keep the full old on-disk layout. |
@@ -217,6 +219,31 @@ tuned without rebuilding:
 | `WORKERS`           | `--workers`         | `1`     | Thread pool size for CPU/IO-bound steps (disk I/O, per-tooth splitting, heatmap decoding). Does not affect GPU inference. |
 | `LANDMARKS`         | `--landmarks`       | (all)   | Space-separated subset, e.g. `LANDMARKS="Bracket Incisal Cusp"`. `Bracket`/`Incisal`/`OuterPoint` are always computed regardless. |
 | `PREPROCESSING`     | `--preprocessing`   | `/workspace/preprocessing/production_preprocessing.yaml` | Per-arch scan-orientation transform, applied by the segmentation dataset loader and inverted by `postprocess_predictions` (format: `pointcept/datasets/preprocessing/autobonding/scan_normalizer.py`). The default carries the standard-orientation rotation the segmentator requires — override only with a YAML that still produces that orientation. |
+
+### Website on another machine (split deployment)
+
+Since the website moved to `services-host` (a backed-up VM), it no longer shares a
+folder with this monitor. With `FETCH_JOBS=true` each poll first asks the website's
+worker API for jobs whose scans are ready, downloads them into
+`application/data/<job_id>/raw_data/` (via `raw_data.partial/`, sha256-checked, then
+renamed), and confirms the copy so the website can delete its own. From there the
+monitor works exactly as before, and **all outputs stay on this machine**: the website
+reads them through the job-files server (AutoBonding's `docker-compose.worker.yml`).
+The monitor also sends a heartbeat every 30 s, shown on the website dashboard.
+
+```bash
+# .env next to docker-compose.yml (never commit it)
+API_TOKEN=<the website's WORKER_API_TOKEN>
+FETCH_JOBS=true
+
+docker compose up -d --build      # restarts by itself after crashes/reboots
+docker logs -f autobonding-monitor
+```
+
+The debug monitor (`run_monitor_debug.sh`, inside the dev container) takes the
+website's debug jobs (`--lane debug`) into `application/data_debug/`.
+
+Tests for the fetcher (no GPU needed): `python3 -m unittest discover -s tests -v`.
 
 # On-the-fly / manual inference
 
